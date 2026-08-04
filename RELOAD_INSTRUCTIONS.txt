@@ -1,0 +1,45 @@
+═══════════════════════════════════════════════════════════════
+  IMPORTANT: YOU MUST RELOAD THE EXTENSION FOR CHANGES TO WORK
+═══════════════════════════════════════════════════════════════
+
+STEP 1: RELOAD THE EXTENSION
+-----------------------------
+1. Open a new tab
+2. Go to: chrome://extensions/
+3. Find "Fast Stream" in the list
+4. Click the RELOAD button (circular arrow icon)
+   ⟳ ← This button
+
+STEP 2: REFRESH YOUR VIDEO PAGE
+--------------------------------
+1. Go back to your video tab
+2. Press Ctrl+F5 (hard refresh)
+   OR
+3. Close the tab and open the video again
+
+STEP 3: OPEN CONSOLE
+---------------------
+1. Press F12 on your keyboard
+2. Click the "Console" tab
+3. Keep it open
+
+STEP 4: TEST THE FEATURE
+-------------------------
+When you see "1 Fragment Failed! Click to retry":
+
+Option A: Hold SHIFT + Click the message
+Option B: RIGHT-CLICK the message
+
+STEP 5: CHECK CONSOLE
+----------------------
+You should see output starting with:
+"🔍 Checking for failed fragments..."
+
+═══════════════════════════════════════════════════════════════
+
+TROUBLESHOOTING:
+- If nothing happens: Did you reload the extension? (Step 1)
+- If no output: Is the console open? (Step 3)
+- If "No Failed Fragments": Wait for a new fragment to fail
+
+═══════════════════════════════════════════════════════════════

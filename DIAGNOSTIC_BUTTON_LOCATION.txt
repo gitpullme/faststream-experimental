@@ -1,0 +1,85 @@
+╔══════════════════════════════════════════════════════════════════════════╗
+║                    FASTSTREAM PLAYER - DIAGNOSTIC BUTTON                 ║
+╚══════════════════════════════════════════════════════════════════════════╝
+
+The 🔍 diagnostic button appears in the BOTTOM CONTROL BAR:
+
+
+┌────────────────────────────────────────────────────────────────────────┐
+│                                                                        │
+│                        [ VIDEO PLAYING HERE ]                          │
+│                                                                        │
+└────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────┐
+│ [████████████████████████░░░░░░░░░░░░░░░░░] ← Progress Bar            │
+│                                                                        │
+│ LEFT SIDE                                    RIGHT SIDE                │
+│ ▶ Pause/Play                                 🔗 Sources                │
+│ 🔊 Volume (50%)                              🎵 Audio Config           │
+│ 00:45 / 10:30                                CC Subtitles             │
+│                                              ⚙️  Settings              │
+│                                            👉🔍 DIAGNOSTICS 👈         │
+│                                              ⋮  More                   │
+│                                              💾 Download               │
+│                                              📸 Screenshot             │
+│                                              ⛶  Fullscreen             │
+└────────────────────────────────────────────────────────────────────────┘
+
+
+BUTTON DETAILS:
+═══════════════
+Icon:     🔍 (magnifying glass emoji)
+Position: Right toolbar, between Settings and More buttons
+Tooltip:  "Open Playback Diagnostics - Analyze why videos are not playing"
+Always:   VISIBLE (even when no video loaded)
+
+
+WHEN CLICKED:
+═════════════
+Opens a large modal window with these tabs:
+
+┌─────────────────────────────────────────────────────────────┐
+│  🔍 Playback Diagnostics                    [🔄][📋][📄][✕] │
+├─────────────────────────────────────────────────────────────┤
+│ [Overview][Recommendations][Player][Network][Fragments][...] │
+├─────────────────────────────────────────────────────────────┤
+│                                                             │
+│   ✅ Player: Ready                                          │
+│   ✅ Network: 0 Failed                                      │
+│   ✅ Fragments: 145/150                                     │
+│   ✅ Browser: Supported                                     │
+│                                                             │
+│   📊 Quick Stats                                            │
+│   Browser: Chrome 120                                       │
+│   Platform: Windows                                         │
+│   Mode: Accelerated HLS                                     │
+│   Ready State: HAVE_ENOUGH_DATA                             │
+│   Resolution: 1920x1080                                     │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+
+
+BUTTON NOT VISIBLE?
+═══════════════════
+
+1. Check you're on the correct page with FastStream player
+2. The button is in the RIGHT side of controls (not left)
+3. Look for the 🔍 magnifying glass icon
+4. May need to expand player to see all buttons
+5. Check browser console (F12) for errors
+6. Try: window.fastStream.showDiagnostics()
+
+
+ALTERNATIVE ACCESS:
+═══════════════════
+
+If you can't find the button, open Browser Console (F12) and type:
+
+    window.fastStream.showDiagnostics()
+
+Or to check if it exists:
+
+    document.querySelector('.fluid_button_diagnostics')
+
+
+This will show the diagnostic modal directly!

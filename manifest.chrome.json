@@ -1,0 +1,79 @@
+{
+   "action": {
+      "default_icon": "icon128.png",
+      "default_title": "__MSG_extension_toggle_label__"
+   },
+   "author": "Andrew S",
+   "background": {
+      "service_worker": "background/background.mjs",
+      "type": "module"
+   },
+   "commands": {
+      "_execute_action": {
+         "suggested_key": {
+            "default": "Ctrl+Shift+F"
+         }
+      },
+      "toggle_always_on": {
+         "description": "Toggle Always On mode"
+      }
+   },
+   "content_scripts": [ {
+      "all_frames": true,
+      "js": [ "custom/bilibili_content.js" ],
+      "matches": [ "https://www.bilibili.com/*", "https://www.bilibili.tv/*" ],
+      "run_at": "document_end"
+   }, {
+      "all_frames": true,
+      "js": [ "custom/facebook_content.js" ],
+      "matches": [ "https://www.facebook.com/*" ],
+      "run_at": "document_end"
+   }, {
+      "all_frames": true,
+      "js": [ "custom/instagram_content.js" ],
+      "matches": [ "https://www.instagram.com/*" ],
+      "run_at": "document_start"
+   }, {
+      "all_frames": true,
+      "js": [ "custom/yt_content.js" ],
+      "matches": [ "https://www.youtube.com/*", "https://youtube.com/*", "https://m.youtube.com/*", "https://music.youtube.com/*", "https://www.youtube-nocookie.com/*" ],
+      "run_at": "document_start"
+   }, {
+      "all_frames": true,
+      "js": [ "custom/player_detect_content.js" ],
+      "matches": [ "<all_urls>" ],
+      "run_at": "document_end"
+   }, {
+      "all_frames": true,
+      "js": [ "content.js" ],
+      "matches": [ "<all_urls>" ],
+      "run_at": "document_start"
+   } ],
+   "content_security_policy": {
+      "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+   },
+   "default_locale": "en",
+   "description": "__MSG_extension_description__",
+   "host_permissions": [ "<all_urls>" ],
+   "icons": {
+      "128": "icon128.png",
+      "16": "icon16.png",
+      "48": "icon48.png"
+   },
+   "incognito": "spanning",
+   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAny7rPqvlmH32Q5aHLTDHl+QfrXMaCMrHjiCb85iS+82Y9BTbczgbReB9mJs0kDLI0Nk2OHP0ivoCyMf4aEJPg8NQbxuNGQL6mwmLeiXPElEpEKmxsaXjzxuxe++dBwWwvG4hdUXz/gJPpRcINzKjeGOKMo4OmH2WtKZelbeayjkZVDcY/BjHZ3iiLH9y2iaoDuaq/2wc5B0rW1S5c7X63YuA6uRQdMddiQf9d+C6dNyQz0stM/O/nXfD8hczXjPOO8nUbKnPCeePqg7Q1kFUKIror4YFEfHhIIrdMarHO2pXFmZ46bqygQxsndWH2BwHng17qiVsIAmnA+lBCfkfwwIDAQAB",
+   "manifest_version": 3,
+   "minimum_chrome_version": "114",
+   "name": "__MSG_extension_name__",
+   "options_ui": {
+      "open_in_tab": false,
+      "page": "player/options/index.html"
+   },
+   "permissions": [ "storage", "tabs", "webRequest", "declarativeNetRequest", "userScripts" ],
+   "update_url": "https://clients2.google.com/service/update2/crx",
+   "version": "1.3.76",
+   "web_accessible_resources": [ {
+      "matches": [ "<all_urls>" ],
+      "resources": [ "player/index.html", "player/options/index.html", "custom/instagram_inject.js", "custom/player_detect_inject.js", "temp/*" ]
+   } ]
+}

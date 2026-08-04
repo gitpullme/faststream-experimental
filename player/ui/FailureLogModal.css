@@ -1,0 +1,474 @@
+/* Failure Log Modal Styles */
+
+.failure-log-modal {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 10000;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+}
+
+.failure-log-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(4px);
+}
+
+.failure-log-container {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 90%;
+  max-width: 900px;
+  max-height: 85vh;
+  background: #1e1e1e;
+  border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.failure-log-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 20px 24px;
+  background: linear-gradient(135deg, #f44336 0%, #e91e63 100%);
+  color: white;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.failure-log-header h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.failure-log-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.failure-log-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.2);
+  border: none;
+  color: white;
+  font-size: 14px;
+  padding: 8px 16px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-weight: 500;
+}
+
+.failure-log-copy:hover {
+  background: rgba(255, 255, 255, 0.3);
+  transform: translateY(-1px);
+}
+
+.failure-log-copy:active {
+  transform: translateY(0);
+}
+
+.failure-log-copy.copy-success {
+  background: rgba(76, 175, 80, 0.9);
+}
+
+.failure-log-copy.copy-error {
+  background: rgba(244, 67, 54, 0.9);
+}
+
+.copy-icon {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.copy-text {
+  line-height: 1;
+}
+
+.failure-log-close {
+  background: rgba(255, 255, 255, 0.2);
+  border: none;
+  color: white;
+  font-size: 24px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+  line-height: 1;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.failure-log-close:hover {
+  background: rgba(255, 255, 255, 0.3);
+  transform: scale(1.1);
+}
+
+.failure-log-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px;
+  color: #e0e0e0;
+}
+
+/* Custom scrollbar */
+.failure-log-content::-webkit-scrollbar {
+  width: 10px;
+}
+
+.failure-log-content::-webkit-scrollbar-track {
+  background: #2a2a2a;
+}
+
+.failure-log-content::-webkit-scrollbar-thumb {
+  background: #555;
+  border-radius: 5px;
+}
+
+.failure-log-content::-webkit-scrollbar-thumb:hover {
+  background: #666;
+}
+
+/* Empty state */
+.failure-log-empty {
+  text-align: center;
+  padding: 40px 20px;
+}
+
+.failure-log-icon {
+  font-size: 64px;
+  margin-bottom: 20px;
+}
+
+.failure-log-empty h3 {
+  margin: 0 0 12px 0;
+  font-size: 24px;
+  color: #4CAF50;
+}
+
+.failure-log-empty p {
+  margin: 0 0 20px 0;
+  color: #b0b0b0;
+  font-size: 16px;
+}
+
+.failure-log-info-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  display: inline-block;
+}
+
+.failure-log-info-list li {
+  padding: 8px 0;
+  color: #b0b0b0;
+}
+
+.failure-log-info-list li:before {
+  content: '✓ ';
+  color: #4CAF50;
+  margin-right: 8px;
+}
+
+/* Summary stats */
+.failure-log-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.failure-stat {
+  background: #2a2a2a;
+  padding: 20px;
+  border-radius: 8px;
+  text-align: center;
+  border: 1px solid #3a3a3a;
+}
+
+.stat-value {
+  font-size: 32px;
+  font-weight: 700;
+  color: #f44336;
+  margin-bottom: 8px;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: #b0b0b0;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* Fragment list */
+.failure-log-fragments {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.failure-fragment {
+  background: #2a2a2a;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #3a3a3a;
+}
+
+.fragment-header {
+  background: #333;
+  padding: 16px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #3a3a3a;
+}
+
+.fragment-number {
+  font-weight: 600;
+  font-size: 16px;
+  color: #ff9800;
+}
+
+.fragment-info {
+  font-size: 13px;
+  color: #b0b0b0;
+}
+
+.fragment-attempts {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Attempt */
+.attempt {
+  background: #252525;
+  border-radius: 6px;
+  padding: 16px;
+  border-left: 4px solid #f44336;
+}
+
+.attempt.timeout {
+  border-left-color: #ff9800;
+}
+
+.attempt.aborted {
+  border-left-color: #9e9e9e;
+}
+
+.attempt.http-error {
+  border-left-color: #e91e63;
+}
+
+.attempt-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #3a3a3a;
+}
+
+.attempt-icon {
+  font-size: 20px;
+}
+
+.attempt-title {
+  font-weight: 600;
+  color: #fff;
+  flex: 1;
+}
+
+.attempt-status {
+  background: rgba(244, 67, 54, 0.2);
+  color: #f44336;
+  padding: 4px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.attempt.timeout .attempt-status {
+  background: rgba(255, 152, 0, 0.2);
+  color: #ff9800;
+}
+
+.attempt.aborted .attempt-status {
+  background: rgba(158, 158, 158, 0.2);
+  color: #9e9e9e;
+}
+
+.attempt.http-error .attempt-status {
+  background: rgba(233, 30, 99, 0.2);
+  color: #e91e63;
+}
+
+.attempt-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.detail-row {
+  display: flex;
+  font-size: 13px;
+}
+
+.detail-label {
+  min-width: 120px;
+  color: #888;
+  font-weight: 500;
+}
+
+.detail-value {
+  color: #e0e0e0;
+  flex: 1;
+  word-break: break-word;
+}
+
+.detail-url {
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+}
+
+.attempt-recommendation {
+  margin-top: 12px;
+  padding: 12px;
+  background: rgba(255, 152, 0, 0.1);
+  border-radius: 6px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid rgba(255, 152, 0, 0.3);
+}
+
+.recommendation-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.recommendation-text {
+  color: #ffb74d;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Loading state */
+.failure-log-loading {
+  text-align: center;
+  padding: 60px 20px;
+  color: #b0b0b0;
+  font-size: 16px;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .failure-log-container {
+    width: 95%;
+    max-height: 90vh;
+  }
+
+  .failure-log-header {
+    padding: 16px 20px;
+  }
+
+  .failure-log-header h2 {
+    font-size: 18px;
+  }
+
+  .failure-log-actions {
+    gap: 8px;
+  }
+
+  .failure-log-copy {
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+
+  .copy-text {
+    display: none;
+  }
+
+  .copy-icon {
+    font-size: 18px;
+  }
+
+  .failure-log-close {
+    width: 32px;
+    height: 32px;
+    font-size: 20px;
+  }
+
+  .failure-log-content {
+    padding: 16px;
+  }
+
+  .failure-log-summary {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .fragment-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .detail-row {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .detail-label {
+    min-width: auto;
+  }
+}
+
+/* Animation */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    transform: translate(-50%, -45%);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, -50%);
+    opacity: 1;
+  }
+}
+
+.failure-log-modal {
+  animation: fadeIn 0.2s ease-out;
+}
+
+.failure-log-container {
+  animation: slideUp 0.3s ease-out;
+}
