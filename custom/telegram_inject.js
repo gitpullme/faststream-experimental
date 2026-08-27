@@ -226,11 +226,6 @@
   }
 
   // ---- Telegram Service Worker stream URL handling ----
-  // Telegram Web K uses a Service Worker that intercepts requests to /stream/
-  // URLs, decodes MTProto file references from the path, fetches + decrypts the
-  // video data, and returns it. These URLs only work within the SW scope (the
-  // Telegram page) — the extension iframe can't use them. So we fetch here.
-
   function isTelegramStreamUrl(url) {
     try {
       const u = new URL(url);
@@ -240,14 +235,101 @@
     }
   }
 
-  const fetchingStreams = new Set();
+  let activeStreamAbortController = null;
+  let currentDownloadingUrl = null;
+  const CHUNK_SIZE = 1024 * 1024; // 1MB per chunk matches Telegram SW MTProto slices
 
-  async function fetchStreamVideo(url) {
-    if (fetchingStreams.has(url)) return;
-    if (reportedDataUrls.has(url)) return;
-    fetchingStreams.add(url);
+  async function startStreamDownload(url, expectedSize, mimeType) {
+    if (activeStreamAbortController) {
+      console.log('[FastStream TG] Aborting previous stream download in favor of new video');
+      activeStreamAbortController.abort();
+      activeStreamAbortController = null;
+    }
 
-    // Parse metadata from the stream URL to get mime type and size
+    const abortController = new AbortController();
+    activeStreamAbortController = abortController;
+    currentDownloadingUrl = url;
+
+    try {
+      const totalChunks = Math.ceil(expectedSize / CHUNK_SIZE);
+      const CONCURRENCY = 4; // 4 concurrent Range fetches for 4x speed
+      let nextChunkIndex = 0;
+      let totalDownloaded = 0;
+
+      const sizeMB = (expectedSize / 1024 / 1024).toFixed(1);
+      console.log('[FastStream TG] Parallel video download starting (concurrency ' + CONCURRENCY + '):', sizeMB, 'MB,', totalChunks, 'chunks');
+
+      async function worker() {
+        while (nextChunkIndex < totalChunks) {
+          if (abortController.signal.aborted) return;
+          const chunkIdx = nextChunkIndex++;
+          const offset = chunkIdx * CHUNK_SIZE;
+          const end = Math.min(offset + CHUNK_SIZE - 1, expectedSize - 1);
+
+          try {
+            const response = await fetch(url, {
+              headers: { 'Range': `bytes=${offset}-${end}` },
+              signal: abortController.signal,
+            });
+
+            if (!response.ok && response.status !== 206) {
+              console.warn('[FastStream TG] Chunk fetch failed:', response.status, 'at offset', offset);
+              continue;
+            }
+
+            const chunk = await response.arrayBuffer();
+            if (chunk.byteLength === 0) continue;
+
+            totalDownloaded += chunk.byteLength;
+            const isLast = totalDownloaded >= expectedSize || chunkIdx === totalChunks - 1;
+
+            // Encode chunk to base64
+            const uint8 = new Uint8Array(chunk);
+            let binary = '';
+            const ENCODE_CHUNK = 0x8000;
+            for (let i = 0; i < uint8.length; i += ENCODE_CHUNK) {
+              binary += String.fromCharCode.apply(null, uint8.subarray(i, Math.min(i + ENCODE_CHUNK, uint8.length)));
+            }
+            const base64 = btoa(binary);
+
+            window.postMessage({
+              type: 'fs_telegram_stream_chunk',
+              url: url,
+              chunkIndex: chunkIdx,
+              offset: offset,
+              byteLength: chunk.byteLength,
+              base64: base64,
+              isLast: isLast,
+            }, '*');
+          } catch (e) {
+            if (e.name === 'AbortError') return;
+            console.warn('[FastStream TG] Chunk error at index', chunkIdx, e);
+          }
+        }
+      }
+
+      const workers = [];
+      for (let w = 0; w < Math.min(CONCURRENCY, totalChunks); w++) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
+
+      if (activeStreamAbortController === abortController) {
+        activeStreamAbortController = null;
+      }
+      currentDownloadingUrl = null;
+    } catch (e) {
+      if (e.name !== 'AbortError') {
+        console.error('[FastStream TG] Error streaming video chunks:', e);
+      }
+      if (currentDownloadingUrl === url) currentDownloadingUrl = null;
+    }
+  }
+
+  async function handleTelegramStreamVideo(url) {
+    if (currentDownloadingUrl === url) return;
+
+    // Parse metadata from URL in 0ms
     let mimeType = 'video/mp4';
     let expectedSize = 0;
     try {
@@ -259,139 +341,75 @@
         if (meta.mimeType) mimeType = meta.mimeType;
         if (meta.size) expectedSize = meta.size;
       }
-    } catch (e) {
-      // Ignore parse errors — defaults are fine
-    }
+    } catch (e) {}
 
+    // If size not in URL, probe with Range 0-1024
     if (!expectedSize) {
-      // Try a HEAD-like request to determine size from first chunk
       try {
-        const probe = await fetch(url);
-        const probeData = await probe.arrayBuffer();
-        if (probeData.byteLength < 1024) {
-          console.warn('[FastStream TG] Stream probe too small, skipping');
-          fetchingStreams.delete(url);
-          return;
-        }
-        // If we got a small response, this might be the full file for small videos
-        // Check Content-Range header for total size
+        const probe = await fetch(url, { headers: { 'Range': 'bytes=0-1024' } });
         const contentRange = probe.headers.get('Content-Range');
         if (contentRange) {
           const match = contentRange.match(/\/(\d+)/);
           if (match) expectedSize = parseInt(match[1]);
         }
         if (!expectedSize) {
-          // Assume this IS the full file
-          expectedSize = probeData.byteLength;
+          const buf = await probe.arrayBuffer();
+          expectedSize = buf.byteLength;
         }
       } catch (e) {
-        console.error('[FastStream TG] Error probing stream:', e);
-        fetchingStreams.delete(url);
         return;
       }
     }
 
-    const sizeMB = (expectedSize / 1024 / 1024).toFixed(1);
-    console.log('[FastStream TG] Downloading stream video via Range requests:', sizeMB, 'MB');
+    if (!expectedSize || expectedSize < 1024) return;
 
-    try {
-      // Telegram's Service Worker serves video in 512KB chunks.
-      // We must download the full file using Range requests.
-      const CHUNK_SIZE = 2 * 1024 * 1024; // 2MB per request for speed
-      const chunks = [];
-      let offset = 0;
-      let totalDownloaded = 0;
+    // Instantly notify content script that a stream source was detected (0ms latency!)
+    window.postMessage({
+      type: 'fs_telegram_stream_detected',
+      url: url,
+      totalSize: expectedSize,
+      chunkSize: CHUNK_SIZE,
+      numChunks: Math.ceil(expectedSize / CHUNK_SIZE),
+      mimeType: mimeType,
+    }, '*');
 
-      while (offset < expectedSize) {
-        const end = Math.min(offset + CHUNK_SIZE - 1, expectedSize - 1);
-        const response = await fetch(url, {
-          headers: { 'Range': `bytes=${offset}-${end}` }
-        });
-
-        if (!response.ok && response.status !== 206) {
-          console.warn('[FastStream TG] Chunk fetch failed:', response.status, 'at offset', offset);
-          fetchingStreams.delete(url);
-          return;
-        }
-
-        const chunk = await response.arrayBuffer();
-        if (chunk.byteLength === 0) {
-          console.warn('[FastStream TG] Empty chunk at offset', offset);
-          break;
-        }
-
-        chunks.push(chunk);
-        totalDownloaded += chunk.byteLength;
-        offset += chunk.byteLength;
-
-        // Log progress every ~10%
-        const pct = Math.round((totalDownloaded / expectedSize) * 100);
-        if (pct % 10 === 0 || totalDownloaded >= expectedSize) {
-          console.log('[FastStream TG] Download progress:', pct + '%', '(' + (totalDownloaded / 1024 / 1024).toFixed(1) + '/' + sizeMB + ' MB)');
-        }
-      }
-
-      if (totalDownloaded < 1024) {
-        console.warn('[FastStream TG] Downloaded data too small:', totalDownloaded);
-        fetchingStreams.delete(url);
-        return;
-      }
-
-      // Concatenate all chunks into a single buffer
-      const combined = new Uint8Array(totalDownloaded);
-      let pos = 0;
-      for (const chunk of chunks) {
-        combined.set(new Uint8Array(chunk), pos);
-        pos += chunk.byteLength;
-      }
-
-      reportedDataUrls.add(url);
-
-      console.log('[FastStream TG] Stream video downloaded, total:', (totalDownloaded / 1024 / 1024).toFixed(1), 'MB, type:', mimeType);
-
-      window.postMessage({
-        type: 'fs_telegram_video_data',
-        mimeType: mimeType,
-        buffer: combined.buffer,
-        source: 'stream',
-        blobUrl: null,
-      }, '*', [combined.buffer]);
-    } catch (e) {
-      console.error('[FastStream TG] Error downloading stream video:', e);
-      fetchingStreams.delete(url);
-    }
+    // Start background streaming of chunks immediately
+    startStreamDownload(url, expectedSize, mimeType);
   }
 
   // ---- Video element monitoring ----
   function checkVideoElement(video) {
-    const src = video.src || video.currentSrc;
+    let src = video.src || video.currentSrc;
+    if (!src) {
+      const sourceEl = video.querySelector('source');
+      if (sourceEl) src = sourceEl.src || sourceEl.getAttribute('src');
+    }
     if (!src) return;
 
-    // Skip very small elements (GIF stickers, round video thumbnails etc.)
+    // Skip small rendered elements (GIF stickers, round video thumbnails etc.), but allow unrendered (0x0) during transitions
     const rect = video.getBoundingClientRect();
-    if (rect.width < 80 && rect.height < 80) return;
+    if (rect.width > 0 && rect.height > 0 && rect.width < 80 && rect.height < 80) return;
+
+    // Silence and pause background video element so Telegram's player doesn't play
+    // audio/video while FastStream is buffering and playing
+    try {
+      video.muted = true;
+      video.pause();
+    } catch (e) {}
 
     if (src.startsWith('blob:')) {
       const obj = blobUrlToObject.get(src);
       if (obj instanceof MediaSource) {
-        // MediaSource — data will be captured via appendBuffer hook
-        // Just make sure we're tracking it
         if (!mediaSourceChunks.has(obj)) {
           mediaSourceChunks.set(obj, []);
         }
         return;
       }
-      // Simple blob — read its data
       handleBlobVideo(src);
     } else if (src.startsWith('http')) {
-      // Check if this is a Telegram Service Worker stream URL
-      // These URLs are handled by Telegram's SW which does MTProto decryption.
-      // They can't be loaded from the extension iframe (SW scope mismatch → 302).
-      // Instead, we fetch the data HERE (in the page context where SW is active).
       if (isTelegramStreamUrl(src)) {
-        fetchStreamVideo(src);
+        handleTelegramStreamVideo(src);
       } else {
-        // Direct HTTP URL — report it as-is for the content script to handle
         window.postMessage({
           type: 'fs_telegram_video',
           src: src,
@@ -408,17 +426,30 @@
     const currentSrc = video.src || video.currentSrc;
     const lastSrc = videoLastSrc.get(video);
 
-    // If we already processed this exact src, skip
-    if (lastSrc === currentSrc && watchedVideos.has(video)) return;
+    if (lastSrc === currentSrc && watchedVideos.has(video)) {
+      checkVideoElement(video);
+      return;
+    }
 
     videoLastSrc.set(video, currentSrc);
 
     if (!watchedVideos.has(video)) {
       watchedVideos.add(video);
-      // Persistent listeners (NOT once) — Telegram reuses video elements
-      video.addEventListener('loadeddata', () => checkVideoElement(video));
-      video.addEventListener('canplay', () => checkVideoElement(video));
-      video.addEventListener('playing', () => checkVideoElement(video));
+      const events = ['loadstart', 'loadedmetadata', 'loadeddata', 'canplay', 'playing', 'play', 'timeupdate'];
+      events.forEach((evt) => {
+        video.addEventListener(evt, () => {
+          const s = video.src || video.currentSrc;
+          if (s && (isTelegramStreamUrl(s) || s.startsWith('blob:'))) {
+            try {
+              video.muted = true;
+              if (evt === 'playing' || evt === 'play') {
+                video.pause();
+              }
+            } catch (e) {}
+          }
+          checkVideoElement(video);
+        });
+      });
     }
 
     checkVideoElement(video);
@@ -434,8 +465,9 @@
           node.querySelectorAll('video').forEach(watchVideo);
         }
       }
-      if (mutation.type === 'attributes' && mutation.target.tagName === 'VIDEO') {
-        checkVideoElement(mutation.target);
+      if (mutation.type === 'attributes' && (mutation.target.tagName === 'VIDEO' || mutation.target.tagName === 'SOURCE')) {
+        const video = mutation.target.tagName === 'VIDEO' ? mutation.target : mutation.target.parentElement;
+        if (video) checkVideoElement(video);
       }
     }
   });
@@ -448,8 +480,6 @@
   });
 
   // ---- Hook HTMLMediaElement.prototype.src setter ----
-  // Catches ALL src changes on any video element, including programmatic ones
-  // that the MutationObserver might miss.
   try {
     const srcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
     if (srcDesc && srcDesc.set) {
@@ -459,8 +489,11 @@
         set(value) {
           originalSet.call(this, value);
           if (this.tagName === 'VIDEO') {
-            // Delay check slightly to let the element update
-            setTimeout(() => checkVideoElement(this), 50);
+            try {
+              this.muted = true;
+              this.pause();
+            } catch (e) {}
+            setTimeout(() => checkVideoElement(this), 10);
           }
         },
       });
@@ -469,26 +502,48 @@
     console.warn('[FastStream TG] Could not hook src setter:', e);
   }
 
+  // ---- Hook Element.prototype.setAttribute for src changes ----
+  try {
+    const rawSetAttribute = Element.prototype.setAttribute;
+    Element.prototype.setAttribute = function(name, value) {
+      rawSetAttribute.apply(this, arguments);
+      if (name === 'src' && (this.tagName === 'VIDEO' || this.tagName === 'SOURCE')) {
+        const video = this.tagName === 'VIDEO' ? this : this.parentElement;
+        if (video && video.tagName === 'VIDEO') {
+          try {
+            video.muted = true;
+            video.pause();
+          } catch (e) {}
+          setTimeout(() => checkVideoElement(video), 10);
+        }
+      }
+    };
+  } catch (e) {}
+
   // ---- Hook HTMLMediaElement.prototype.play ----
-  // Catches when any video starts playing — at that point, src is always set.
   const rawPlay = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function() {
     if (this.tagName === 'VIDEO') {
-      setTimeout(() => checkVideoElement(this), 100);
+      const src = this.src || this.currentSrc;
+      if (src && (isTelegramStreamUrl(src) || src.startsWith('blob:'))) {
+        try {
+          this.muted = true;
+          this.pause();
+        } catch (e) {}
+        checkVideoElement(this);
+        return Promise.resolve();
+      }
+      setTimeout(() => checkVideoElement(this), 10);
     }
     return rawPlay.apply(this, arguments);
   };
 
   // ---- Periodic scan as last-resort fallback ----
-  // Telegram is an SPA — video elements can appear at any time.
   setInterval(() => {
     document.querySelectorAll('video').forEach((video) => {
-      const src = video.src || video.currentSrc;
-      if (src && !reportedDataUrls.has(src) && !fetchingStreams.has(src)) {
-        watchVideo(video);
-      }
+      watchVideo(video);
     });
-  }, 1500);
+  }, 1000);
 
   // Listen for messages from the content script
   window.addEventListener('message', (event) => {
@@ -497,17 +552,15 @@
     // Backup detection: content script found a stream URL, asks us to fetch it
     if (event.data.type === 'fs_telegram_fetch_stream' && event.data.url) {
       console.log('[FastStream TG] Received fetch request from content script for:', event.data.url);
-      fetchStreamVideo(event.data.url);
+      handleTelegramStreamVideo(event.data.url);
     }
 
     // Rescan: blob data was lost (extension reload etc.), re-detect videos
     if (event.data.type === 'fs_telegram_rescan') {
       console.log('[FastStream TG] Rescan requested — clearing dedup sets and re-checking videos');
-      // Clear dedup sets so we re-process videos we've already seen
       reportedDataUrls.clear();
-      fetchingStreams.clear();
+      currentDownloadingUrl = null;
       videoLastSrc = new WeakMap();
-      // Re-scan all video elements
       document.querySelectorAll('video').forEach((video) => {
         checkVideoElement(video);
       });

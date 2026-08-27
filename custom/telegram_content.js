@@ -33,8 +33,9 @@
   }
   injectDetectionScript();
 
-  const MAX_BLOB_SIZE = 200 * 1024 * 1024; // 200MB limit
-  const pendingData = new Map(); // blobId -> { buffer: ArrayBuffer, mimeType: string }
+  const MAX_BLOB_SIZE = 500 * 1024 * 1024; // 500MB limit
+  const pendingData = new Map(); // blobId -> { totalSize, chunkSize, numChunks, mimeType, chunks, chunkWaiters }
+  const urlToBlobId = new Map();
   let blobIdCounter = 0;
 
   // Listen for blob data requests from the player (via background script)
@@ -42,16 +43,12 @@
     if (request.type === 'TELEGRAM_GET_BLOB' && request.blobId) {
       const data = pendingData.get(request.blobId);
       if (data) {
-        // Respond with metadata — player will request individual chunks
-        const totalSize = data.buffer.byteLength;
-        const CHUNK_SIZE = 4 * 1024 * 1024; // 4MB chunks → ~5.3MB base64 → safe under 64MiB limit
-        const numChunks = Math.ceil(totalSize / CHUNK_SIZE);
-        console.log('[FastStream] Blob found:', request.blobId, 'size:', totalSize, 'chunks:', numChunks);
+        console.log('[FastStream] Blob metadata requested:', request.blobId, 'size:', data.totalSize, 'chunks:', data.numChunks);
         sendResponse({
           found: true,
-          totalSize: totalSize,
-          numChunks: numChunks,
-          chunkSize: CHUNK_SIZE,
+          totalSize: data.totalSize,
+          numChunks: data.numChunks,
+          chunkSize: data.chunkSize,
           mimeType: data.mimeType,
         });
       } else {
@@ -69,18 +66,45 @@
         sendResponse(null);
         return true;
       }
-      const CHUNK_SIZE = request.chunkSize || (4 * 1024 * 1024);
-      const offset = request.chunkIndex * CHUNK_SIZE;
-      const end = Math.min(offset + CHUNK_SIZE, data.buffer.byteLength);
-      const slice = new Uint8Array(data.buffer, offset, end - offset);
+      const chunkIndex = request.chunkIndex;
 
-      // Encode chunk as base64
-      let binary = '';
-      const ENCODE_CHUNK = 0x8000;
-      for (let i = 0; i < slice.length; i += ENCODE_CHUNK) {
-        binary += String.fromCharCode.apply(null, slice.subarray(i, Math.min(i + ENCODE_CHUNK, slice.length)));
+      // Check if chunk is already downloaded in memory
+      if (data.chunks && data.chunks.has(chunkIndex)) {
+        const chunkObj = data.chunks.get(chunkIndex);
+        sendResponse(chunkObj);
+        return true;
       }
-      sendResponse({ base64: btoa(binary) });
+
+      // If data is a full buffer (from standard Blob/MediaSource path), slice it
+      if (data.buffer && data.buffer instanceof ArrayBuffer) {
+        const CHUNK_SIZE = request.chunkSize || data.chunkSize || (2 * 1024 * 1024);
+        const offset = chunkIndex * CHUNK_SIZE;
+        const end = Math.min(offset + CHUNK_SIZE, data.buffer.byteLength);
+        const slice = new Uint8Array(data.buffer, offset, end - offset);
+        let binary = '';
+        const ENCODE_CHUNK = 0x8000;
+        for (let i = 0; i < slice.length; i += ENCODE_CHUNK) {
+          binary += String.fromCharCode.apply(null, slice.subarray(i, Math.min(i + ENCODE_CHUNK, slice.length)));
+        }
+        sendResponse({
+          base64: btoa(binary),
+          offset: offset,
+          byteLength: slice.length,
+          isLast: end >= data.buffer.byteLength,
+        });
+        return true;
+      }
+
+      // Wait for the chunk to be streamed by the inject script
+      if (data.chunkWaiters) {
+        if (!data.chunkWaiters.has(chunkIndex)) {
+          data.chunkWaiters.set(chunkIndex, []);
+        }
+        data.chunkWaiters.get(chunkIndex).push(sendResponse);
+        return true; // Keep channel open for async response
+      }
+
+      sendResponse(null);
       return true;
     }
   });
@@ -90,7 +114,71 @@
     if (event.origin !== window.location.origin) return;
     if (typeof event.data !== 'object' || !event.data) return;
 
-    // Handle raw video data from the inject script (Blob or MediaSource)
+    // Instant stream detection (0ms latency!)
+    if (event.data.type === 'fs_telegram_stream_detected') {
+      const { url, totalSize, chunkSize, numChunks, mimeType } = event.data;
+      let blobId = urlToBlobId.get(url);
+      if (!blobId) {
+        blobId = 'tg_' + (blobIdCounter++);
+        urlToBlobId.set(url, blobId);
+      }
+
+      let entry = pendingData.get(blobId);
+      if (!entry) {
+        const actualChunkSize = chunkSize || (1024 * 1024);
+        entry = {
+          url: url,
+          totalSize: totalSize,
+          chunkSize: actualChunkSize,
+          numChunks: numChunks || Math.ceil(totalSize / actualChunkSize),
+          mimeType: mimeType || 'video/mp4',
+          chunks: new Map(),
+          chunkWaiters: new Map(),
+        };
+        pendingData.set(blobId, entry);
+
+        // Notify FastStream immediately
+        chrome.runtime.sendMessage({
+          type: 'DETECTED_SOURCE',
+          url: 'telegram-blob:' + blobId,
+          ext: 'webm',
+          headers: {},
+        });
+        console.log('[FastStream] Instant stream queued:', blobId, 'size:', totalSize, 'chunks:', entry.numChunks);
+      }
+      return;
+    }
+
+    // Stream chunk received from MAIN world
+    if (event.data.type === 'fs_telegram_stream_chunk') {
+      const { url, chunkIndex, offset, byteLength, base64, isLast } = event.data;
+      const blobId = urlToBlobId.get(url);
+      if (!blobId) return;
+
+      const entry = pendingData.get(blobId);
+      if (!entry) return;
+
+      const chunkObj = {
+        base64: base64,
+        offset: offset,
+        byteLength: byteLength,
+        isLast: isLast,
+      };
+
+      entry.chunks.set(chunkIndex, chunkObj);
+
+      // Fulfill any player waiters
+      const waiters = entry.chunkWaiters.get(chunkIndex);
+      if (waiters && waiters.length > 0) {
+        waiters.forEach((cb) => {
+          try { cb(chunkObj); } catch (e) {}
+        });
+        entry.chunkWaiters.delete(chunkIndex);
+      }
+      return;
+    }
+
+    // Handle raw video data from the inject script (legacy/MediaSource)
     if (event.data.type === 'fs_telegram_video_data') {
       handleVideoData(event.data);
       return;
@@ -100,11 +188,6 @@
     if (event.data.type === 'fs_telegram_video') {
       const src = event.data.src;
       if (!src) return;
-
-      // Skip Telegram Service Worker stream URLs — these are handled via the
-      // data path (inject script fetches via SW and posts ArrayBuffer).
-      // Sending them as DETECTED_SOURCE would cause the player to try HTTP
-      // range requests which bypass the SW and fail with 302.
       if (src.includes('/stream/')) return;
 
       if (src.startsWith('http')) {
@@ -126,49 +209,30 @@
     const buffer = data.buffer;
     const mimeType = data.mimeType || 'video/mp4';
 
-    if (!buffer || !(buffer instanceof ArrayBuffer)) {
-      console.warn('[FastStream] Received telegram video data without ArrayBuffer');
-      return;
-    }
-
-    if (buffer.byteLength > MAX_BLOB_SIZE) {
-      console.warn('[FastStream] Telegram video too large:', buffer.byteLength);
-      return;
-    }
-
-    if (buffer.byteLength < 1024) {
-      console.warn('[FastStream] Telegram video data too small, skipping');
-      return;
-    }
+    if (!buffer || !(buffer instanceof ArrayBuffer)) return;
+    if (buffer.byteLength < 1024) return;
 
     const blobId = 'tg_' + (blobIdCounter++);
+    const CHUNK_SIZE = 2 * 1024 * 1024;
 
-    // Store the raw data for later delivery to the player iframe
     pendingData.set(blobId, {
       buffer: buffer,
+      totalSize: buffer.byteLength,
+      chunkSize: CHUNK_SIZE,
+      numChunks: Math.ceil(buffer.byteLength / CHUNK_SIZE),
       mimeType: mimeType,
+      chunks: new Map(),
+      chunkWaiters: new Map(),
     });
 
-    // Always use 'webm' extension to force DIRECT mode. The ACCELERATED_MP4
-    // mode uses HTTP range requests which don't work with local blob URLs.
-    // DIRECT mode simply sets video.src which works perfectly with blob URLs.
-    const ext = 'webm';
-
-    // Send a placeholder source to trigger FastStream to detect a video.
-    // The actual video data will be delivered to the player iframe via postMessage.
     chrome.runtime.sendMessage({
       type: 'DETECTED_SOURCE',
       url: 'telegram-blob:' + blobId,
-      ext: ext,
+      ext: 'webm',
       headers: {},
     });
 
-    console.log('[FastStream] Telegram video data queued:', blobId, 'size:', buffer.byteLength, 'type:', mimeType);
-
-    // Auto-clean old pending data after 5 minutes to prevent memory leaks
-    setTimeout(() => {
-      pendingData.delete(blobId);
-    }, 5 * 60 * 1000);
+    console.log('[FastStream] Video data queued:', blobId, 'size:', buffer.byteLength);
   }
 
   // Watch for FastStream player iframes being added to the page
@@ -262,12 +326,16 @@
   function checkForStreamVideos() {
     const videos = document.querySelectorAll('video');
     for (const video of videos) {
-      const src = video.src || video.currentSrc;
+      let src = video.src || video.currentSrc;
+      if (!src) {
+        const sourceEl = video.querySelector('source');
+        if (sourceEl) src = sourceEl.src || sourceEl.getAttribute('src');
+      }
       if (!src || !src.includes('/stream/') || reportedStreamUrls.has(src)) continue;
 
-      // Skip tiny elements (stickers, thumbnails)
+      // Skip small rendered elements (stickers, thumbnails), allow unrendered (0x0)
       const rect = video.getBoundingClientRect();
-      if (rect.width < 80 && rect.height < 80) continue;
+      if (rect.width > 0 && rect.height > 0 && rect.width < 80 && rect.height < 80) continue;
 
       reportedStreamUrls.add(src);
       console.log('[FastStream] Content script detected stream URL, requesting fetch from inject script');

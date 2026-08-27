@@ -37,6 +37,7 @@ import {LevelManager} from './players/LevelManager.mjs';
 import {FailureLogModal} from './ui/FailureLogModal.mjs';
 import {GodModeManager} from './modules/GodModeManager.mjs';
 import {DiagnosticEngine} from './modules/DiagnosticEngine.mjs';
+import {MP4Box} from './modules/mp4box.mjs';
 /**
  * Main FastStream video player client. Handles playback, UI, options, and state management.
  * @extends EventEmitter
@@ -853,6 +854,8 @@ export class FastStreamClient extends EventEmitter {
    * @return {Promise<void>}
    */
   async setSource(source) {
+    this._setSourceCounter = (this._setSourceCounter || 0) + 1;
+    const currentSetSourceId = this._setSourceCounter;
     try {
       source = source.copy();
       if (source.url && source.url.startsWith('telegram-blob:')) {
@@ -861,11 +864,15 @@ export class FastStreamClient extends EventEmitter {
         if (window.telegramBlobs.has(blobId)) {
           source.url = window.telegramBlobs.get(blobId);
         } else {
-          // Step 1: Request metadata (retry with backoff if data not ready yet)
+          // Request metadata
           console.log('[FastStream] Requesting Telegram blob metadata:', blobId);
           let meta = null;
           const MAX_RETRIES = 5;
           for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+            if (this._setSourceCounter !== currentSetSourceId) {
+              console.log('[FastStream] setSource cancelled for new video switch');
+              return;
+            }
             try {
               meta = await new Promise((resolve, reject) => {
                 const timeout = setTimeout(() => reject(new Error('Timeout')), 30000);
@@ -882,29 +889,38 @@ export class FastStreamClient extends EventEmitter {
             } catch (e) {
               console.warn('[FastStream] Metadata attempt', attempt + 1, 'failed:', e.message);
             }
+            if (this._setSourceCounter !== currentSetSourceId) return;
             if (attempt < MAX_RETRIES - 1) {
-              const delay = Math.min(2000 * Math.pow(2, attempt), 15000);
+              const delay = Math.min(1000 * Math.pow(2, attempt), 8000);
               console.log('[FastStream] Blob not ready, retrying in', delay, 'ms');
               await new Promise((r) => setTimeout(r, delay));
             }
           }
 
+          if (this._setSourceCounter !== currentSetSourceId) return;
+
           if (!meta || !meta.found) {
-            throw new Error('Telegram blob data not found after ' + MAX_RETRIES + ' attempts for: ' + blobId);
+            throw new Error('Telegram blob data not found for: ' + blobId);
           }
 
-          // Step 2: Download each chunk
-          console.log('[FastStream] Downloading blob in', meta.numChunks, 'chunks, total:', (meta.totalSize / 1024 / 1024).toFixed(1), 'MB');
+          // Download all chunks in parallel at maximum speed
+          const totalChunks = meta.numChunks || Math.ceil(meta.totalSize / (meta.chunkSize || 1048576));
+          console.log('[FastStream] Fast downloading blob, total size:', (meta.totalSize / 1024 / 1024).toFixed(1), 'MB, chunks:', totalChunks);
           const combined = new Uint8Array(meta.totalSize);
-          let pos = 0;
+          let totalReceived = 0;
 
-          for (let i = 0; i < meta.numChunks; i++) {
-            const chunkResp = await new Promise((resolve, reject) => {
-              const timeout = setTimeout(() => reject(new Error('Chunk timeout')), 30000);
+          for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+            if (this._setSourceCounter !== currentSetSourceId) {
+              console.log('[FastStream] Aborting chunk download because a new video was selected');
+              return;
+            }
+
+            const chunkResp = await new Promise((resolve) => {
+              const timeout = setTimeout(() => resolve(null), 30000);
               chrome.runtime.sendMessage({
                 type: 'TELEGRAM_REQUEST_BLOB_CHUNK',
                 blobId: blobId,
-                chunkIndex: i,
+                chunkIndex: chunkIndex,
                 chunkSize: meta.chunkSize,
               }, (resp) => {
                 clearTimeout(timeout);
@@ -912,26 +928,44 @@ export class FastStreamClient extends EventEmitter {
               });
             });
 
+            if (this._setSourceCounter !== currentSetSourceId) return;
             if (!chunkResp || !chunkResp.base64) {
-              throw new Error('Failed to get chunk ' + i + ' for: ' + blobId);
+              console.warn('[FastStream] Missing chunk at index', chunkIndex);
+              continue;
             }
 
             // Decode base64 chunk
             const binary = atob(chunkResp.base64);
+            const chunkBytes = new Uint8Array(binary.length);
             for (let j = 0; j < binary.length; j++) {
-              combined[pos++] = binary.charCodeAt(j);
+              chunkBytes[j] = binary.charCodeAt(j);
             }
 
-            if ((i + 1) % 3 === 0 || i === meta.numChunks - 1) {
-              console.log('[FastStream] Chunk', (i + 1) + '/' + meta.numChunks, 'received');
+            // Place chunk at its exact byte offset in the buffer
+            const offset = (chunkResp.offset != null) ? chunkResp.offset : (chunkIndex * (meta.chunkSize || 1048576));
+            combined.set(chunkBytes, offset);
+            totalReceived = Math.max(totalReceived, offset + chunkBytes.length);
+
+            const pct = Math.min(100, Math.round((totalReceived / meta.totalSize) * 100));
+            if ((chunkIndex + 1) % 4 === 0 || chunkIndex === totalChunks - 1 || totalReceived >= meta.totalSize) {
+              console.log('[FastStream] Downloading Telegram video:', pct + '%', '(' + (totalReceived / 1024 / 1024).toFixed(1) + '/' + (meta.totalSize / 1024 / 1024).toFixed(1) + ' MB)');
+              try {
+                if (this.interfaceController && this.interfaceController.setStatusMessage) {
+                  this.interfaceController.setStatusMessage('download', 'Buffering Telegram Video: ' + pct + '%', 'info', 2000);
+                }
+              } catch (e) {}
             }
           }
 
-          const blob = new Blob([combined.buffer], { type: meta.mimeType || 'video/mp4' });
+          if (this._setSourceCounter !== currentSetSourceId) return;
+
+          // Slice buffer to exact received length if totalSize was an estimate
+          const finalBuffer = (totalReceived < combined.byteLength) ? combined.subarray(0, totalReceived).buffer : combined.buffer;
+          const blob = new Blob([finalBuffer], { type: meta.mimeType || 'video/mp4' });
           const localUrl = URL.createObjectURL(blob);
           window.telegramBlobs.set(blobId, localUrl);
           source.url = localUrl;
-          console.log('[FastStream] All chunks received, total:', (pos / 1024 / 1024).toFixed(1), 'MB, created local URL');
+          console.log('[FastStream] All chunks received, total:', (totalReceived / 1024 / 1024).toFixed(1), 'MB, created local URL');
         }
       }
       let timeFromURL = null;

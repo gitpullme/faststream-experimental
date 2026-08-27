@@ -1152,6 +1152,23 @@ async function sendSourcesToMainFramePlayers(frame) {
     }
   }
 }
+async function sendSourcesToAllPlayerFrames(tab) {
+  for (const frame of tab.getFrames()) {
+    if (frame.isPlayer) {
+      const {subtitles, sources} = collectSources(frame, false);
+      chrome.tabs.sendMessage(tab.tabId, {
+        type: MessageTypes.SOURCES,
+        subtitles: subtitles,
+        sources: sources,
+        autoSetSource: true,
+      }, {
+        frameId: frame.frameId,
+      }, () => {
+        BackgroundUtils.checkMessageError('sources');
+      });
+    }
+  }
+}
 async function onSourceRecieved(details, frame, mode) {
   if ((URLUtils.is_url_yt(frame.url) || URLUtils.is_url_yt(frame.tab.url)) && mode !== PlayerModes.ACCELERATED_YT) {
     return;
@@ -1203,13 +1220,18 @@ async function onSourceRecieved(details, frame, mode) {
     });
   }
   if (frame.tab.isOn) {
-    clearTimeout(frame.openTimeout);
-    const delay = Options.speedAcceleration ? 100 : Options.replaceDelay;
-    frame.openTimeout = setTimeout(() => {
-      if (frame.tab.isOn) {
-        openPlayer(frame);
-      }
-    }, delay);
+    if (frame.hasPlayer()) {
+      // Forward new source immediately to existing embedded player iframes on this tab
+      sendSourcesToAllPlayerFrames(frame.tab);
+    } else {
+      clearTimeout(frame.openTimeout);
+      const delay = Options.speedAcceleration ? 100 : Options.replaceDelay;
+      frame.openTimeout = setTimeout(() => {
+        if (frame.tab.isOn) {
+          openPlayer(frame);
+        }
+      }, delay);
+    }
   }
   sendSourcesToMainFramePlayers(frame);
   if (Logging) console.log('Found source', details, frame);

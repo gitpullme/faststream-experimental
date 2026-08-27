@@ -112,22 +112,6 @@ async function recieveSources(request, sendResponse) {
     return;
   }
   
-  // Check if this is a completely new video (different from current source)
-  // This handles SPA navigation where same player is reused
-  let isNewVideo = false;
-  if (window.fastStream.source) {
-    const currentSourceUrl = window.fastStream.source.url;
-    isNewVideo = !sources.some(s => s.url === currentSourceUrl);
-    
-    if (isNewVideo) {
-      console.log('FastStream: Detected new video, resetting player for SPA navigation');
-      // Reset the player to allow new video to load properly
-      await window.fastStream.resetPlayer();
-      // Reset autoplay decision for new video
-      request.autoSetSource = true;
-    }
-  }
-  
   // Sources are ordered by time, so we can just choose the first one and it will be the oldest.
   // But we also want to minimize depth
   let autoSetSource = sources.reduce((result, curr) => {
@@ -161,6 +145,33 @@ async function recieveSources(request, sendResponse) {
     });
     if (mp4SourceCandidates.length > 0) {
       autoSetSource = mp4SourceCandidates[0];
+    }
+  }
+  // For Telegram blob sources, always prefer the newest telegram-blob source
+  const tgSources = sources.filter(s => s.url && s.url.startsWith('telegram-blob:'));
+  if (tgSources.length > 0) {
+    tgSources.sort((a, b) => (b.time || 0) - (a.time || 0));
+    autoSetSource = tgSources[0];
+  }
+
+  // Check if this is a completely new video (different from current source)
+  // This handles SPA navigation where same player is reused
+  let isNewVideo = false;
+  if (window.fastStream.source) {
+    const currentIdentifier = window.fastStream.source.identifier || window.fastStream.source.url;
+    if (autoSetSource && autoSetSource.url !== currentIdentifier && autoSetSource.url !== window.fastStream.source.url) {
+      isNewVideo = true;
+    } else {
+      isNewVideo = !sources.some(s => s.url === currentIdentifier || s.url === window.fastStream.source.url);
+    }
+    
+    if (isNewVideo) {
+      console.log('FastStream: Detected new video (' + (autoSetSource?.url || 'new') + '), resetting player for SPA navigation');
+      // Reset the player to allow new video to load properly
+      await window.fastStream.resetPlayer();
+      // Reset autoplay decision for new video
+      request.autoSetSource = true;
+      request.forceAutoplay = true;
     }
   }
   

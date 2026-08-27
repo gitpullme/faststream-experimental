@@ -923,10 +923,25 @@
     }
   }
   function pauseAllWithin(element) {
+    const isTelegram = location.hostname.includes('telegram.org');
     const allMedia = querySelectorAllIncludingShadows('video, audio', element);
     allMedia.forEach((media) => {
-      suppressMediaElement(media);
+      if (isTelegram) {
+        // On Telegram, only pause existing media once without attaching persistent
+        // listeners or aggressive intervals that break Telegram's SPA video switching.
+        try {
+          media.pause();
+        } catch (e) {}
+      } else {
+        suppressMediaElement(media);
+      }
     });
+    if (isTelegram) {
+      return {
+        observer: { disconnect: () => {} },
+        enforceInterval: null,
+      };
+    }
     // Add mutation observer to pause media elements added later
     const observer = new MutationObserver((mutations) => {
       mutations.forEach((mutation) => {
