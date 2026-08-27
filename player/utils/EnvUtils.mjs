@@ -43,7 +43,7 @@ export class EnvUtils {
    * @return {boolean} True if extension, false otherwise.
    */
   static isExtension() {
-    return typeof chrome !== 'undefined' && (!!chrome?.runtime?.id || !!chrome?.extension);
+    return typeof chrome !== 'undefined' && !!chrome?.extension;
   }
   /**
    * Checks if the device is mobile.
@@ -67,7 +67,7 @@ export class EnvUtils {
    * @return {boolean} True if incognito, false otherwise.
    */
   static isIncognito() {
-    return this.isExtension() ? (chrome.extension?.inIncognitoContext || chrome.runtime?.inIncognitoContext || false) : false;
+    return this.isExtension() ? chrome.extension.inIncognitoContext : false;
   }
   /**
    * Checks if the operating system is macOS.

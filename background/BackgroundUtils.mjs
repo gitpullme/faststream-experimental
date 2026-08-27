@@ -7,31 +7,12 @@ export class BackgroundUtils {
   }
   static checkPermissions() {
     return new Promise((resolve, reject) => {
-      try {
-        const checkOrigins = ['<all_urls>'];
-        const checkPerms = ['storage', 'tabs', 'webRequest'];
-        chrome.permissions.contains({
-          origins: checkOrigins,
-          permissions: checkPerms,
-        }, (result) => {
-          if (chrome.runtime.lastError) {
-            chrome.permissions.contains({
-              permissions: checkPerms,
-            }, (result2) => {
-              if (chrome.runtime.lastError) {
-                resolve(true);
-                return;
-              }
-              resolve(!!result2);
-            });
-            return;
-          }
-          resolve(!!result);
-        });
-      } catch (e) {
-        // Fallback: assume permissions are granted
-        resolve(true);
-      }
+      chrome.permissions.contains({
+        origins: ['<all_urls>'],
+        permissions: ['storage', 'tabs', 'webRequest', 'declarativeNetRequest'],
+      }, (result) => {
+        resolve(result);
+      });
     });
   }
   static openWelcomePageOnInstall() {
@@ -51,43 +32,37 @@ export class BackgroundUtils {
   }
   static updateTabIcon(tab, skipNotify) {
     clearTimeout(tab.tabIconTimeout);
-    try {
-      if (tab.isOn) {
+    if (tab.isOn) {
+      chrome.action.setBadgeText({
+        text: 'On',
+        tabId: tab.tabId,
+      });
+      chrome.action.setIcon({
+        path: '/icon2_128.png',
+        tabId: tab.tabId,
+      });
+    } else {
+      chrome.action.setIcon({
+        path: '/icon128.png',
+        tabId: tab.tabId,
+      });
+      if (skipNotify) {
         chrome.action.setBadgeText({
-          text: 'On',
-          tabId: tab.tabId,
-        });
-        chrome.action.setIcon({
-          path: '/icon2_128.png',
+          text: '',
           tabId: tab.tabId,
         });
       } else {
-        chrome.action.setIcon({
-          path: '/icon128.png',
+        chrome.action.setBadgeText({
+          text: 'Off',
           tabId: tab.tabId,
         });
-        if (skipNotify) {
+        tab.tabIconTimeout = setTimeout(() => {
           chrome.action.setBadgeText({
             text: '',
             tabId: tab.tabId,
           });
-        } else {
-          chrome.action.setBadgeText({
-            text: 'Off',
-            tabId: tab.tabId,
-          });
-          tab.tabIconTimeout = setTimeout(() => {
-            try {
-              chrome.action.setBadgeText({
-                text: '',
-                tabId: tab.tabId,
-              });
-            } catch (e) {}
-          }, 1000);
-        }
+        }, 1000);
       }
-    } catch (e) {
-      console.warn('Failed to update tab icon:', e);
     }
   }
   static queryTabs() {
@@ -108,9 +83,7 @@ export class BackgroundUtils {
   }
   static isUserScriptsAvailable() {
     try {
-      if (!chrome?.userScripts || typeof chrome.userScripts.getScripts !== 'function') {
-        return false;
-      }
+      // Method call which throws if API permission or toggle is not enabled.
       chrome.userScripts.getScripts();
       return true;
     } catch {

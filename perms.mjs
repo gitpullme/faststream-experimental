@@ -4,9 +4,9 @@ async function updatePerms() {
   for (const el of permsEl) {
     let hasPerms = false;
     if (el.dataset.perm === 'all-urls') {
-      hasPerms = Array.isArray(perms.origins) && (perms.origins.includes('<all_urls>') || perms.origins.includes('*://*/*'));
+      hasPerms = perms.origins && perms.origins.includes('<all_urls>');
     } else {
-      hasPerms = perms.permissions.includes(el.dataset.perm);
+      hasPerms = perms.permissions && perms.permissions.includes(el.dataset.perm);
     }
     if (hasPerms) {
       el.classList.add('has-perms');

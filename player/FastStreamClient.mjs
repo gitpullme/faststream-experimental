@@ -318,6 +318,9 @@ export class FastStreamClient extends EventEmitter {
    * Shows comprehensive diagnostic analysis
    */
   showDiagnostics() {
+    if (this.options.diagnosticsEnabled === false) {
+      return;
+    }
     try {
       this.interfaceController.diagnosticModal.show();
     } catch (error) {
@@ -438,13 +441,17 @@ export class FastStreamClient extends EventEmitter {
     } else {
       this.videoAnalyzer.disable();
     }
-    if (this.state.miniplayer) {
-      this.interfaceController.requestMiniplayer(true);
+    this.options.diagnosticsEnabled = options.diagnosticsEnabled !== false;
+    if (this.diagnosticEngine) {
+      this.diagnosticEngine.setEnabled(this.options.diagnosticsEnabled);
+    }
+    if (!this.options.diagnosticsEnabled && this.interfaceController?.diagnosticModal) {
+      this.interfaceController.diagnosticModal.hide();
     }
     if (options.toolSettings) {
       this.options.toolSettings = options.toolSettings;
-      this.interfaceController.updateToolVisibility();
     }
+    this.interfaceController.updateToolVisibility();
     this.updateHasDownloadSpace();
     this.interfaceController.updateAutoNextIndicator();
     this.syncedAudioPlayer?.setVideoDelay(this.options.videoDelay);
@@ -848,6 +855,85 @@ export class FastStreamClient extends EventEmitter {
   async setSource(source) {
     try {
       source = source.copy();
+      if (source.url && source.url.startsWith('telegram-blob:')) {
+        const blobId = source.url.split(':')[1];
+        window.telegramBlobs = window.telegramBlobs || new Map();
+        if (window.telegramBlobs.has(blobId)) {
+          source.url = window.telegramBlobs.get(blobId);
+        } else {
+          // Step 1: Request metadata (retry with backoff if data not ready yet)
+          console.log('[FastStream] Requesting Telegram blob metadata:', blobId);
+          let meta = null;
+          const MAX_RETRIES = 5;
+          for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+            try {
+              meta = await new Promise((resolve, reject) => {
+                const timeout = setTimeout(() => reject(new Error('Timeout')), 30000);
+                chrome.runtime.sendMessage({
+                  type: 'TELEGRAM_REQUEST_BLOB',
+                  blobId: blobId,
+                }, (resp) => {
+                  clearTimeout(timeout);
+                  resolve(resp);
+                });
+              });
+              if (meta && meta.found) break;
+              meta = null;
+            } catch (e) {
+              console.warn('[FastStream] Metadata attempt', attempt + 1, 'failed:', e.message);
+            }
+            if (attempt < MAX_RETRIES - 1) {
+              const delay = Math.min(2000 * Math.pow(2, attempt), 15000);
+              console.log('[FastStream] Blob not ready, retrying in', delay, 'ms');
+              await new Promise((r) => setTimeout(r, delay));
+            }
+          }
+
+          if (!meta || !meta.found) {
+            throw new Error('Telegram blob data not found after ' + MAX_RETRIES + ' attempts for: ' + blobId);
+          }
+
+          // Step 2: Download each chunk
+          console.log('[FastStream] Downloading blob in', meta.numChunks, 'chunks, total:', (meta.totalSize / 1024 / 1024).toFixed(1), 'MB');
+          const combined = new Uint8Array(meta.totalSize);
+          let pos = 0;
+
+          for (let i = 0; i < meta.numChunks; i++) {
+            const chunkResp = await new Promise((resolve, reject) => {
+              const timeout = setTimeout(() => reject(new Error('Chunk timeout')), 30000);
+              chrome.runtime.sendMessage({
+                type: 'TELEGRAM_REQUEST_BLOB_CHUNK',
+                blobId: blobId,
+                chunkIndex: i,
+                chunkSize: meta.chunkSize,
+              }, (resp) => {
+                clearTimeout(timeout);
+                resolve(resp);
+              });
+            });
+
+            if (!chunkResp || !chunkResp.base64) {
+              throw new Error('Failed to get chunk ' + i + ' for: ' + blobId);
+            }
+
+            // Decode base64 chunk
+            const binary = atob(chunkResp.base64);
+            for (let j = 0; j < binary.length; j++) {
+              combined[pos++] = binary.charCodeAt(j);
+            }
+
+            if ((i + 1) % 3 === 0 || i === meta.numChunks - 1) {
+              console.log('[FastStream] Chunk', (i + 1) + '/' + meta.numChunks, 'received');
+            }
+          }
+
+          const blob = new Blob([combined.buffer], { type: meta.mimeType || 'video/mp4' });
+          const localUrl = URL.createObjectURL(blob);
+          window.telegramBlobs.set(blobId, localUrl);
+          source.url = localUrl;
+          console.log('[FastStream] All chunks received, total:', (pos / 1024 / 1024).toFixed(1), 'MB, created local URL');
+        }
+      }
       let timeFromURL = null;
       if (source.mode === PlayerModes.ACCELERATED_YT) {
         timeFromURL = URLUtils.get_param(source.url, 't') || URLUtils.get_param(source.url, 'start') || '';

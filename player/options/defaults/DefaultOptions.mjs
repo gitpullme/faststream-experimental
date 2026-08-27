@@ -55,5 +55,7 @@ export const DefaultOptions = {
   torrentMode: false,
   godMode: false,
   godModeBuffer: 3,
+  telegramVideos: false,
+  diagnosticsEnabled: true,
 };
 

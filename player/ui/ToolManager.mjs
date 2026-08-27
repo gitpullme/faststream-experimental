@@ -81,9 +81,13 @@ export class ToolManager {
   updateToolVisibility() {
     DOMElements.playinfo.style.display = this.client.player ? 'none' : '';
     
-    // Diagnostics button is always visible - especially needed when video fails to load
+    // Diagnostics button visibility based on settings option
     if (DOMElements.diagnosticsButton) {
-      DOMElements.diagnosticsButton.classList.remove('hidden');
+      if (this.client.options.diagnosticsEnabled !== false) {
+        DOMElements.diagnosticsButton.classList.remove('hidden');
+      } else {
+        DOMElements.diagnosticsButton.classList.add('hidden');
+      }
     }
     
     if ((this.client.player && document.pictureInPictureEnabled) || this.interfaceController.shouldDoDocumentPip()) {

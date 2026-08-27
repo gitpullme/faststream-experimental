@@ -1159,9 +1159,6 @@
       return null;
     }
     const videos = Array.from(querySelectorAllIncludingShadows('video'));
-    if (videos.length === 0) {
-      return null;
-    }
     let visibleVideos = await Promise.all(videos.map(async (video) => {
       const visibleRatio = await isVisible(video);
       const rect = video.getBoundingClientRect();
@@ -1170,24 +1167,19 @@
         visibleArea: rect.width * rect.height * visibleRatio,
       };
     }));
-    let validVideos = visibleVideos.filter((v) => v.visibleArea > 0);
-    let target = validVideos.reduce((prev, current) => {
+    visibleVideos = visibleVideos.filter((v) => v.visibleArea > 0);
+    const largestVideo = visibleVideos.reduce((prev, current) => {
       return (prev && prev.visibleArea > current.visibleArea) ? prev : current;
     }, null);
-    if (!target) {
-      const firstVid = videos[0];
-      const rect = firstVid.getBoundingClientRect();
-      target = {
-        video: firstVid,
-        visibleArea: (rect.width || 300) * (rect.height || 150),
-      };
+    if (!largestVideo) {
+      return null;
     }
-    const parentElementsWithSameBounds = getParentElementsWithSameBounds(target.video);
+    const parentElementsWithSameBounds = getParentElementsWithSameBounds(largestVideo.video);
     return {
-      video: target.video,
-      size: target.visibleArea,
+      video: largestVideo.video,
+      size: largestVideo.visibleArea,
       parents: parentElementsWithSameBounds,
-      highest: parentElementsWithSameBounds.length > 0 ? parentElementsWithSameBounds[parentElementsWithSameBounds.length - 1] : target.video,
+      highest: parentElementsWithSameBounds.length > 0 ? parentElementsWithSameBounds[parentElementsWithSameBounds.length - 1] : largestVideo.video,
     };
   }
   function url_to_absolute(urlStr) {
@@ -1436,13 +1428,16 @@
    * @return {boolean}
    */
   function isDRMProtectedVideo(video) {
-    // Check for active EME API (mediaKeys property)
-    try {
-      if (video.mediaKeys) {
-        return true;
+    // Check if video is using MediaSource with blob: URL (common for DRM)
+    if (video.src && video.src.startsWith('blob:')) {
+      // Check for mediaKeys (EME API)
+      try {
+        if (video.mediaKeys) {
+          return true;
+        }
+      } catch (e) {
+        // Property might not be accessible
       }
-    } catch (e) {
-      // Property might not be accessible
     }
 
     // Check for encrypted events or listeners
@@ -1453,6 +1448,21 @@
       }
     } catch (e) {
       // Ignore
+    }
+
+    // Check video element attributes that indicate DRM
+    const srcAttr = video.getAttribute('src');
+    if (srcAttr && srcAttr.startsWith('blob:')) {
+      // Blob URLs with MSE are often DRM-protected
+      // Check if MediaSource is active
+      try {
+        if (window.MediaSource && MediaSource.isTypeSupported) {
+          // This is likely a DRM stream
+          return true;
+        }
+      } catch (e) {
+        // Ignore
+      }
     }
 
     return false;

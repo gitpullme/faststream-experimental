@@ -415,6 +415,15 @@ async function setup() {
     window.fastStream.addSource(source, true).then(() => {
     });
   }
+  window.addEventListener('message', (e) => {
+    if (e.data?.type === 'fs_telegram_blob_data') {
+      const { blobId, mimeType, buffer } = e.data;
+      const blob = new Blob([buffer], { type: mimeType });
+      const localUrl = URL.createObjectURL(blob);
+      window.telegramBlobs = window.telegramBlobs || new Map();
+      window.telegramBlobs.set(blobId, localUrl);
+    }
+  });
   if (!EnvUtils.isExtension()) {
     // if not extension context then use iframe messager
     window.addEventListener('message', (e) => {

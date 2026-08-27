@@ -17,8 +17,10 @@ import {DefaultQualities} from './defaults/DefaultQualities.mjs';
 import {ColorThemes} from './defaults/ColorThemes.mjs';
 let Options = {};
 const analyzeVideos = document.getElementById('analyzevideos');
+const diagnosticsEnabled = document.getElementById('diagnosticsenabled');
 const playStreamURLs = document.getElementById('playstreamurls');
 const playMP4URLs = document.getElementById('playmp4urls');
+const telegramVideos = document.getElementById('telegramvideos');
 const aggressiveMode = document.getElementById('aggressivemode');
 const speedAcceleration = document.getElementById('speedacceleration');
 const showWhenAggressiveMode = document.getElementById('showWhenAggressiveMode');
@@ -88,6 +90,7 @@ if (!EnvUtils.isExtension()) {
   miniSize.disabled = true;
   // ytclient.disabled = true;
   autoplayNext.disabled = true;
+  telegramVideos.disabled = true;
 }
 if (EnvUtils.isSafari()) {
   daltonizerType.disabled = true;
@@ -98,8 +101,10 @@ async function loadOptions(newOptions) {
   Options = newOptions;
   downloadAll.checked = !!Options.downloadAll;
   analyzeVideos.checked = !!Options.analyzeVideos;
+  diagnosticsEnabled.checked = Options.diagnosticsEnabled !== false;
   playStreamURLs.checked = !!Options.playStreamURLs;
   playMP4URLs.checked = !!Options.playMP4URLs;
+  telegramVideos.checked = !!Options.telegramVideos;
   aggressiveMode.checked = !!Options.aggressiveMode;
   speedAcceleration.checked = !!Options.speedAcceleration;
   if (Options.aggressiveMode) {
@@ -420,6 +425,10 @@ playMP4URLs.addEventListener('change', () => {
   Options.playMP4URLs = playMP4URLs.checked;
   optionChanged();
 });
+telegramVideos.addEventListener('change', () => {
+  Options.telegramVideos = telegramVideos.checked;
+  optionChanged();
+});
 aggressiveMode.addEventListener('change', () => {
   Options.aggressiveMode = aggressiveMode.checked;
   if (Options.aggressiveMode) {
@@ -452,6 +461,10 @@ playStreamURLs.addEventListener('change', () => {
 });
 analyzeVideos.addEventListener('change', () => {
   Options.analyzeVideos = analyzeVideos.checked;
+  optionChanged();
+});
+diagnosticsEnabled.addEventListener('change', () => {
+  Options.diagnosticsEnabled = diagnosticsEnabled.checked;
   optionChanged();
 });
 downloadAll.addEventListener('change', () => {

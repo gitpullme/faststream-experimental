@@ -114,7 +114,7 @@ export class Utils {
     const settingsStr = await Utils.getConfig(key);
     if (settingsStr) {
       try {
-        const settings = typeof settingsStr === 'string' ? JSON.parse(settingsStr) : settingsStr;
+        const settings = JSON.parse(settingsStr);
         return Utils.mergeOptions(defaultOptions, settings);
       } catch (e) {
         console.error(e);

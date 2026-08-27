@@ -224,6 +224,9 @@
    "options_general_autosub": {
       "message": "Automatically enable best found subtitle track\n(Change default language in subtitle settings)"
    },
+   "options_general_diagnosticsenabled": {
+      "message": "Enable Diagnostic Icon & Analysis Tools"
+   },
    "options_general_clickaction": {
       "message": "Single click action"
    },
@@ -313,6 +316,9 @@
    },
    "options_general_mp4": {
       "message": "Use player to play MP4 videos when opening video URLs (.mp4)"
+   },
+   "options_general_telegram_videos": {
+      "message": "Enable Telegram Web video detection (extracts local video blobs)"
    },
    "options_general_aggressive_mode": {
       "message": "Aggressive video detection mode (detects more videos from anime/streaming sites)"

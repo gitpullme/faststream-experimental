@@ -20,20 +20,26 @@ const formatLog = (level, args) => {
 };
 
 console.log = function(...args) {
-  backgroundLogs.push(formatLog('LOG', args));
-  if (backgroundLogs.length > 100) backgroundLogs.shift();
+  if (Options.diagnosticsEnabled !== false) {
+    backgroundLogs.push(formatLog('LOG', args));
+    if (backgroundLogs.length > 100) backgroundLogs.shift();
+  }
   originalLog.apply(console, args);
 };
 
 console.warn = function(...args) {
-  backgroundLogs.push(formatLog('WARN', args));
-  if (backgroundLogs.length > 100) backgroundLogs.shift();
+  if (Options.diagnosticsEnabled !== false) {
+    backgroundLogs.push(formatLog('WARN', args));
+    if (backgroundLogs.length > 100) backgroundLogs.shift();
+  }
   originalWarn.apply(console, args);
 };
 
 console.error = function(...args) {
-  backgroundLogs.push(formatLog('ERROR', args));
-  if (backgroundLogs.length > 100) backgroundLogs.shift();
+  if (Options.diagnosticsEnabled !== false) {
+    backgroundLogs.push(formatLog('ERROR', args));
+    if (backgroundLogs.length > 100) backgroundLogs.shift();
+  }
   originalError.apply(console, args);
 };
 
@@ -64,13 +70,6 @@ BackgroundUtils.queryTabs().then((ctabs) => {
   });
 });
 async function onClicked(tabobj) {
-  if (!tabobj) return;
-  if (!tabobj.url && tabobj.id) {
-    try {
-      const fullTab = await new Promise((resolve) => chrome.tabs.get(tabobj.id, resolve));
-      if (fullTab && fullTab.url) tabobj = fullTab;
-    } catch (e) {}
-  }
   const tab = Tabs.getTabOrCreate(tabobj.id);
   // check permissions
   const hasPerms = await BackgroundUtils.checkPermissions();
@@ -89,7 +88,7 @@ async function onClicked(tabobj) {
       tab.isOn = !tab.isOn;
       BackgroundUtils.updateTabIcon(tab);
       if (tab.isOn) {
-        openPlayersWithSources(tab, true);
+        openPlayersWithSources(tab);
       } else {
         let hasPlayer = false;
         for (const frame of tab.getFrames()) {
@@ -115,98 +114,81 @@ async function onClicked(tabobj) {
   }
 }
 chrome.action.onClicked.addListener(onClicked);
-if (chrome.commands && chrome.commands.onCommand) {
-  chrome.commands.onCommand.addListener(async (command) => {
-    if (command === 'toggle_always_on') {
-      Options.alwaysOn = !Options.alwaysOn;
-      await Utils.setConfig('options', JSON.stringify(Options));
-      await loadOptions();
-      // Broadcast to all tabs so options pages stay in sync
-      BackgroundUtils.queryTabs().then((tabs) => {
-        tabs.forEach((tab) => {
-          if (Tabs.getTab(tab.id)) {
-            chrome.tabs.sendMessage(tab.id, {
-              type: MessageTypes.UPDATE_OPTIONS,
-            }, () => {
-              BackgroundUtils.checkMessageError('toggle_always_on', true);
-            });
-          }
-        });
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command === 'toggle_always_on') {
+    Options.alwaysOn = !Options.alwaysOn;
+    await Utils.setConfig('options', JSON.stringify(Options));
+    await loadOptions();
+    // Broadcast to all tabs so options pages stay in sync
+    BackgroundUtils.queryTabs().then((tabs) => {
+      tabs.forEach((tab) => {
+        if (Tabs.getTab(tab.id)) {
+          chrome.tabs.sendMessage(tab.id, {
+            type: MessageTypes.UPDATE_OPTIONS,
+          }, () => {
+            BackgroundUtils.checkMessageError('toggle_always_on', true);
+          });
+        }
       });
-      console.log(`[FastStream] Always On toggled: ${Options.alwaysOn ? 'ON' : 'OFF'}`);
-      // Flash badge notification on the extension icon
-      const isOn = Options.alwaysOn;
-      try {
-        chrome.action.setBadgeText({text: isOn ? 'ON' : 'OFF'});
-        chrome.action.setBadgeBackgroundColor({color: isOn ? '#2ecc40' : '#e74c3c'});
-        setTimeout(() => chrome.action.setBadgeText({text: ''}), 2000);
-      } catch (e) {}
-    }
-  });
-}
+    });
+    console.log(`[FastStream] Always On toggled: ${Options.alwaysOn ? 'ON' : 'OFF'}`);
+    // Flash badge notification on the extension icon
+    const isOn = Options.alwaysOn;
+    chrome.action.setBadgeText({text: isOn ? 'ON' : 'OFF'});
+    chrome.action.setBadgeBackgroundColor({color: isOn ? '#2ecc40' : '#e74c3c'});
+    setTimeout(() => chrome.action.setBadgeText({text: ''}), 2000);
+  }
+});
 chrome.tabs.onRemoved.addListener((tabid, removed) => {
   Tabs.removeTab(tabid);
 });
 chrome.tabs.onUpdated.addListener((tabid, changeInfo, tabobj) => {
-  try {
-    const tab = Tabs.getTabOrCreate(tabid);
-    if (Options.alwaysOn) {
-      if (!tab.isOn) {
-        tab.isOn = true;
-        openPlayersWithSources(tab);
-      }
+  const tab = Tabs.getTabOrCreate(tabid);
+  if (changeInfo.url) {
+    const url = new URL(changeInfo.url);
+    const oldURL = tab.url ? new URL(tab.url) : null;
+    if (oldURL && oldURL.hostname !== url.hostname) {
+      tab.reset();
     }
-    if (changeInfo.url) {
-      let url;
+    tab.url = changeInfo.url;
+    chrome.tabs.sendMessage(tabid, {
+      type: MessageTypes.REMOVE_PLAYERS,
+    }, {
+      frameId: 0,
+    }, () => {
+      BackgroundUtils.checkMessageError('remove_players');
+    });
+    const match = AutoEnableList.find((item) => {
       try {
-        url = new URL(changeInfo.url);
-      } catch (e) {
-        return;
-      }
-      const oldURL = tab.url ? (() => { try { return new URL(tab.url); } catch(e) { return null; } })() : null;
-      if (oldURL && oldURL.hostname !== url.hostname) {
-        tab.reset();
-      }
-      tab.url = changeInfo.url;
-      chrome.tabs.sendMessage(tabid, {
-        type: MessageTypes.REMOVE_PLAYERS,
-      }, {
-        frameId: 0,
-      }, () => {
-        BackgroundUtils.checkMessageError('remove_players');
-      });
-      const match = AutoEnableList.find((item) => {
-        try {
-          if (!item.regex) {
-            return changeInfo.url.substring(0, item.match.length) === item.match;
-          } else if (item.exclude_domain) {
-            return item.domain === url.hostname;
-          } else {
-            return item.match.test(changeInfo.url);
-          }
-        } catch (e) {
+        if (!item.regex) {
+          return changeInfo.url.substring(0, item.match.length) === item.match;
+        } else if (item.exclude_domain) {
+          return item.domain === url.hostname;
+        } else {
+          return item.match.test(changeInfo.url);
         }
-        return false;
-      });
-      const shouldAutoEnable = match && !match.negative;
-      if (BackgroundUtils.isUrlPlayerUrl(tab.url)) {
-        tab.isOn = true;
-        tab.regexMatched = true;
-      } else if (Options.alwaysOn) {
-        tab.isOn = true;
-      } else if (shouldAutoEnable && !tab.regexMatched) {
-        tab.regexMatched = true;
-        tab.isOn = true;
-        openPlayersWithSources(tab);
-      } else if (!shouldAutoEnable && tab.regexMatched) {
-        tab.isOn = false;
-        tab.regexMatched = false;
+      } catch (e) {
       }
+      return false;
+    });
+    const shouldAutoEnable = match && !match.negative;
+    if (BackgroundUtils.isUrlPlayerUrl(tab.url)) {
+      tab.isOn = true;
+      tab.regexMatched = true;
+    } else if (Options.alwaysOn && !tab.isOn) {
+      // Always On: force-enable on every page navigation
+      tab.isOn = true;
+      openPlayersWithSources(tab);
+    } else if (shouldAutoEnable && !tab.regexMatched) {
+      tab.regexMatched = true;
+      tab.isOn = true;
+      openPlayersWithSources(tab);
+    } else if (!shouldAutoEnable && tab.regexMatched) {
+      tab.isOn = false;
+      tab.regexMatched = false;
     }
-    BackgroundUtils.updateTabIcon(tab, true);
-  } catch (e) {
-    console.error('[FastStream] tabs.onUpdated error:', e);
   }
+  BackgroundUtils.updateTabIcon(tab, true);
 });
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === MessageTypes.PING) {
@@ -229,6 +211,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     });
     return;
   } else if (msg.type === MessageTypes.GET_BACKGROUND_DIAGNOSTICS) {
+    if (Options.diagnosticsEnabled === false) {
+      sendResponse({ error: 'Diagnostics are disabled in settings.', backgroundLogs: [] });
+      return;
+    }
     (async () => {
       try {
         const dnrRules = await chrome.declarativeNetRequest.getSessionRules();
@@ -250,46 +236,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
     })();
     return true; // async
-  }
-  // Guard against sender.tab being undefined (Firefox Android)
-  if (!sender.tab || sender.tab.id === undefined) {
-    // Try to handle DETECTED_SOURCE even without sender.tab
-    if (msg.type === MessageTypes.DETECTED_SOURCE) {
-      (async () => {
-        try {
-          const ctabs = await BackgroundUtils.queryTabs();
-          if (ctabs.length > 0) {
-            const activeTab = ctabs.find(t => t.active) || ctabs[0];
-            const tab = Tabs.getTabOrCreate(activeTab.id);
-            const frame = tab.getFrameOrCreate(0);
-            if (Options.alwaysOn) {
-              tab.isOn = true;
-            }
-            let mode = URLUtils.getModeFromExtension(msg.ext);
-            if (!mode && (Options.aggressiveMode || Options.alwaysOn)) {
-              mode = getAggressiveModeFromURL(msg.url, null);
-            }
-            if (!mode && msg.url && !msg.url.startsWith('blob:')) {
-              mode = PlayerModes.ACCELERATED_MP4;
-            }
-            if (mode) {
-              const headers = msg.headers || {};
-              onSourceRecieved({
-                url: msg.url,
-                requestId: -1,
-                customHeaders: headers,
-              }, frame, mode);
-            }
-          }
-        } catch (e) {
-          console.error('[FastStream] DETECTED_SOURCE fallback error:', e);
-        }
-        sendResponse('ok');
-      })();
-      return true; // async sendResponse
-    }
-    sendResponse('ok');
-    return;
   }
   const tab = Tabs.getTabOrCreate(sender.tab.id);
   const frame = tab.getFrameOrCreate(sender.frameId);
@@ -405,12 +351,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return true;
     }
   } else if (msg.type === MessageTypes.DETECTED_SOURCE) {
-    if (Options.alwaysOn) {
-      tab.isOn = true;
+    // Skip Telegram Service Worker stream URLs — these can only be loaded from
+    // the Telegram page context (where the SW intercepts). Loading them from the
+    // extension iframe bypasses the SW and fails with 302 redirects.
+    if (msg.url && msg.url.includes('/stream/') &&
+        msg.url.includes('telegram.org')) {
+      return;
     }
     let mode = URLUtils.getModeFromExtension(msg.ext);
-    // If extension isn't recognized, try URL heuristics (for aggressive mode or Always On)
-    if (!mode && (Options.aggressiveMode || Options.alwaysOn)) {
+    // If extension isn't recognized, try URL heuristics (for aggressive mode)
+    if (!mode && Options.aggressiveMode) {
       mode = getAggressiveModeFromURL(msg.url, null);
     }
     // Fall back to ACCELERATED_MP4 for video element sources with unrecognized extensions
@@ -424,6 +374,36 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       requestId: -1,
       customHeaders: headers,
     }, frame, mode);
+  } else if (msg.type === 'TELEGRAM_REQUEST_BLOB') {
+    // Player requests Telegram blob metadata — forward to content script
+    chrome.tabs.sendMessage(sender.tab.id, {
+      type: 'TELEGRAM_GET_BLOB',
+      blobId: msg.blobId,
+    }, { frameId: 0 }, (response) => {
+      if (chrome.runtime.lastError) {
+        console.warn('Failed to get Telegram blob:', chrome.runtime.lastError.message);
+        sendResponse(null);
+        return;
+      }
+      sendResponse(response);
+    });
+    return true;
+  } else if (msg.type === 'TELEGRAM_REQUEST_BLOB_CHUNK') {
+    // Player requests a single chunk of blob data — forward to content script
+    chrome.tabs.sendMessage(sender.tab.id, {
+      type: 'TELEGRAM_GET_BLOB_CHUNK',
+      blobId: msg.blobId,
+      chunkIndex: msg.chunkIndex,
+      chunkSize: msg.chunkSize,
+    }, { frameId: 0 }, (response) => {
+      if (chrome.runtime.lastError) {
+        console.warn('Failed to get Telegram blob chunk:', chrome.runtime.lastError.message);
+        sendResponse(null);
+        return;
+      }
+      sendResponse(response);
+    });
+    return true;
   } else if (msg.type === MessageTypes.YT_LOADED) {
     if (Options.neverDetectYT) {
       sendResponse('ignored');
@@ -761,18 +741,13 @@ async function getPageFrame(frame) {
   return null;
 }
 async function registerYTUserScript() {
-  if (!chrome?.userScripts || typeof chrome.userScripts.getScripts !== 'function') {
-    return;
-  }
   const scripts = await chrome.userScripts.getScripts();
   if (scripts.some((a) => a.id === 'fs_yt_script')) {
     return;
   }
-  if (typeof chrome.userScripts.configureWorld === 'function') {
-    await chrome.userScripts.configureWorld({
-      csp: 'script-src \'unsafe-eval\'; trusted-types \'none\';',
-    });
-  }
+  await chrome.userScripts.configureWorld({
+    csp: 'script-src \'unsafe-eval\'; trusted-types \'none\';',
+  });
   const script = {
     id: 'fs_yt_script',
     js: [{
@@ -893,14 +868,8 @@ function getMediaInfoFromTab(tab) {
 async function loadOptions(newOptions) {
   newOptions = newOptions || await Utils.getOptionsFromStorage();
   Options = newOptions;
-  if (Options.alwaysOn) {
-    Tabs.tabs.forEach((tab) => {
-      tab.isOn = true;
-      try {
-        BackgroundUtils.updateTabIcon(tab);
-        openPlayersWithSources(tab);
-      } catch (e) {}
-    });
+  if (Options.diagnosticsEnabled === false) {
+    backgroundLogs.length = 0;
   }
   AutoEnableList.length = 0;
   Options.autoEnableURLs.forEach((urlStr) => {
@@ -1137,12 +1106,12 @@ async function getVideoSize(frame) {
     });
   });
 }
-async function openPlayer(frame, force = false) {
+async function openPlayer(frame) {
   if (frame.playerOpening || frame.hasPlayer()) {
     return;
   }
   frame.playerOpening = true;
-  if (Logging) console.log('Opening player', frame, 'force:', force);
+  if (Logging) console.log('Opening player', frame);
   return new Promise((resolve, reject) => {
     chrome.tabs.sendMessage(frame.tab.tabId, {
       type: MessageTypes.OPEN_PLAYER,
@@ -1150,7 +1119,6 @@ async function openPlayer(frame, force = false) {
       noRedirect: frame.frameId === 0,
       frameId: frame.frameId,
       parentFrameId: frame.parent ? frame.parent.frameId : -1,
-      force: force,
     }, {
       frameId: frame.frameId,
     }, (response) => {
@@ -1234,9 +1202,6 @@ async function onSourceRecieved(details, frame, mode) {
       })) frame.subtitles.push(s);
     });
   }
-  if (Options.alwaysOn) {
-    frame.tab.isOn = true;
-  }
   if (frame.tab.isOn) {
     clearTimeout(frame.openTimeout);
     const delay = Options.speedAcceleration ? 100 : Options.replaceDelay;
@@ -1250,7 +1215,7 @@ async function onSourceRecieved(details, frame, mode) {
   if (Logging) console.log('Found source', details, frame);
   return;
 }
-async function openPlayersWithSources(tab, force = false) {
+async function openPlayersWithSources(tab) {
   let framesWithSources = [];
   for (const frame of tab.getFrames()) {
     if (!frame.isPlayer && frame.getSources().length > 0) {
@@ -1265,12 +1230,8 @@ async function openPlayersWithSources(tab, force = false) {
       return b.videoSize - a.videoSize;
     });
     for (let i = 0; i < framesWithSources.length; i++) {
-      openPlayer(framesWithSources[i].frame, force);
+      openPlayer(framesWithSources[i].frame);
     }
-  } else {
-    // If no frame has detected sources yet, force open player on main frame (frame 0)
-    const mainFrame = tab.getFrameOrCreate(0);
-    openPlayer(mainFrame, force || tab.isOn);
   }
 }
 const webRequestPerms = ['requestHeaders'];
@@ -1488,6 +1449,8 @@ chrome.webRequest.onHeadersReceived.addListener(
       const tab = Tabs.getTabOrCreate(details.tabId);
       const frame = tab.getFrameOrCreate(details.frameId);
       if (frame.hasPlayer()) return;
+      // Skip Telegram Service Worker stream URLs — can't be loaded from extension
+      if (url.includes('/stream/') && url.includes('telegram.org')) return;
       if ((details.statusCode >= 400 && details.statusCode < 600) || details.statusCode === 204) {
         return; // Client or server error. Ignore it
       }
@@ -1517,7 +1480,8 @@ chrome.webRequest.onHeadersReceived.addListener(
           // Check content-type for encrypted formats
           if (name === 'content-type') {
             if (value.includes('encrypted') || value.includes('cenc') || 
-                value.includes('cbcs')) {
+                value.includes('cbcs') || value.includes('application/dash+xml')) {
+              // DASH might be DRM-protected, check for encryption
               return true;
             }
           }
@@ -1609,11 +1573,6 @@ function deleteHeaderCache(details) {
   frame.requestHeaders.delete(details.requestId);
 }
 loadOptions().catch(console.error);
-chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === 'local' && changes.options) {
-    loadOptions().catch(console.error);
-  }
-});
 const streamSaverBackend = new StreamSaverBackend();
 try {
   streamSaverBackend.setup(self);

@@ -12,14 +12,38 @@ export class DiagnosticEngine {
     this.diagnosticHistory = [];
     this.networkCaptures = [];
     this.playerLogs = [];
+    this.mediaErrors = [];
     this.maxHistorySize = 100;
     this.startTime = Date.now();
+    this.enabled = client?.options?.diagnosticsEnabled !== false;
+    
+    // Save original functions
+    this.originalLog = console.log;
+    this.originalWarn = console.warn;
+    this.originalError = console.error;
+    this.originalFetch = window.fetch;
+    this.originalOpen = XMLHttpRequest.prototype.open;
+    this.originalSend = XMLHttpRequest.prototype.send;
     
     // Start buffering player tab console logs
     this.startPlayerConsoleLogging();
     
     // Start monitoring
     this.setupMonitoring();
+  }
+
+  setEnabled(enabled) {
+    this.enabled = !!enabled;
+    if (!this.enabled) {
+      this.clearData();
+    }
+  }
+
+  clearData() {
+    this.diagnosticHistory = [];
+    this.networkCaptures = [];
+    this.playerLogs = [];
+    this.mediaErrors = [];
   }
 
   startPlayerConsoleLogging() {
@@ -33,20 +57,26 @@ export class DiagnosticEngine {
     };
 
     console.log = function(...args) {
-      self.playerLogs.push(formatLog('LOG', args));
-      if (self.playerLogs.length > 100) self.playerLogs.shift();
+      if (self.enabled) {
+        self.playerLogs.push(formatLog('LOG', args));
+        if (self.playerLogs.length > 100) self.playerLogs.shift();
+      }
       originalLog.apply(console, args);
     };
 
     console.warn = function(...args) {
-      self.playerLogs.push(formatLog('WARN', args));
-      if (self.playerLogs.length > 100) self.playerLogs.shift();
+      if (self.enabled) {
+        self.playerLogs.push(formatLog('WARN', args));
+        if (self.playerLogs.length > 100) self.playerLogs.shift();
+      }
       originalWarn.apply(console, args);
     };
 
     console.error = function(...args) {
-      self.playerLogs.push(formatLog('ERROR', args));
-      if (self.playerLogs.length > 100) self.playerLogs.shift();
+      if (self.enabled) {
+        self.playerLogs.push(formatLog('ERROR', args));
+        if (self.playerLogs.length > 100) self.playerLogs.shift();
+      }
       originalError.apply(console, args);
     };
   }
@@ -73,6 +103,10 @@ export class DiagnosticEngine {
     // 1. Capture Fetch errors
     const originalFetch = window.fetch;
     window.fetch = async function(...args) {
+      if (!self.enabled) {
+        return originalFetch.apply(window, args);
+      }
+
       const startTime = performance.now();
       
       // Robust extraction of URL and method
@@ -141,6 +175,7 @@ export class DiagnosticEngine {
         const xhrInstance = this;
         
         const logRequest = (status, ok, errorText) => {
+          if (!self.enabled) return;
           const endTime = performance.now();
           const duration = xhrInstance._startTime ? (endTime - xhrInstance._startTime) : 0;
           
@@ -197,9 +232,10 @@ export class DiagnosticEngine {
   }
 
   attachToMediaElement(videoElement) {
-    if (!videoElement || videoElement.diagnosticAttached) return;
+    if (!videoElement || videoElement.diagnosticAttached || !this.enabled) return;
     
     const errorHandler = (e) => {
+      if (!this.enabled) return;
       const error = videoElement.error;
       if (error) {
         this.mediaErrors.push({
@@ -221,6 +257,24 @@ export class DiagnosticEngine {
    * Runs comprehensive diagnostics
    */
   async runDiagnostics() {
+    if (!this.enabled) {
+      return {
+        timestamp: Date.now(),
+        sessionDuration: Date.now() - this.startTime,
+        disabled: true,
+        errors: [{ section: 'general', error: 'Diagnostics are disabled in settings.' }],
+        environment: { error: 'Diagnostics disabled' },
+        capabilities: { error: 'Diagnostics disabled' },
+        playerState: { error: 'Diagnostics disabled' },
+        network: { captures: [] },
+        fragments: null,
+        mediaErrors: [],
+        performance: null,
+        codecs: null,
+        backgroundDiagnostics: null,
+        playerLogs: []
+      };
+    }
     const diagnostics = {
       timestamp: Date.now(),
       sessionDuration: Date.now() - this.startTime,
@@ -1523,8 +1577,13 @@ export class DiagnosticEngine {
     return report;
   }
   destroy() {
-    this.networkCaptures = [];
-    this.mediaErrors = [];
-    this.diagnosticHistory = [];
+    this.enabled = false;
+    this.clearData();
+    if (this.originalLog) console.log = this.originalLog;
+    if (this.originalWarn) console.warn = this.originalWarn;
+    if (this.originalError) console.error = this.originalError;
+    if (this.originalFetch) window.fetch = this.originalFetch;
+    if (this.originalOpen) XMLHttpRequest.prototype.open = this.originalOpen;
+    if (this.originalSend) XMLHttpRequest.prototype.send = this.originalSend;
   }
 }
